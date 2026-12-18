@@ -864,6 +864,140 @@
             </div>
         </div>
 
+        <!-- Insulin Therapy (own date filters, independent of the page record-date filter) -->
+        @php
+            $insInput = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-sky-200 focus:border-sky-400';
+            $insActive = count($insulinFilterQuery) > 0;
+        @endphp
+        <div id="insulin-section" class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm scroll-mt-6">
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4">
+                <div>
+                    <h4 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                        <i class="fas fa-syringe text-sky-500"></i> Insulin Therapy
+                    </h4>
+                    <span class="text-xs text-slate-500">Records with insulin details, filtered by record date, insulin start date and insulin stop date</span>
+                </div>
+                <a href="{{ route('analytics.insulin.export', $insulinFilterQuery) }}"
+                    class="self-start px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition whitespace-nowrap">
+                    <i class="fas fa-file-excel"></i> Export insulin data
+                </a>
+            </div>
+
+            <form method="GET" action="{{ route('analytics.disease') }}#insulin-section"
+                class="grid grid-cols-2 lg:grid-cols-4 gap-3 p-3 mb-4 rounded-2xl bg-slate-50 border border-slate-100">
+                {{-- keep the page-wide filter as it is --}}
+                @if($startDate)<input type="hidden" name="start_date" value="{{ $startDate }}">@endif
+                @if($endDate)<input type="hidden" name="end_date" value="{{ $endDate }}">@endif
+
+                <div class="col-span-2 lg:col-span-1">
+                    <span class="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">Record date</span>
+                    <div class="flex items-center gap-1.5">
+                        <input type="date" name="ins_date_from" value="{{ $insulinFilters['ins_date_from'] }}" class="{{ $insInput }}" title="Record date from">
+                        <span class="text-slate-400 text-[10px] font-bold">to</span>
+                        <input type="date" name="ins_date_to" value="{{ $insulinFilters['ins_date_to'] }}" class="{{ $insInput }}" title="Record date to">
+                    </div>
+                </div>
+                <div class="col-span-2 lg:col-span-1">
+                    <span class="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">Insulin start date</span>
+                    <div class="flex items-center gap-1.5">
+                        <input type="date" name="ins_start_from" value="{{ $insulinFilters['ins_start_from'] }}" class="{{ $insInput }}" title="Insulin start date from">
+                        <span class="text-slate-400 text-[10px] font-bold">to</span>
+                        <input type="date" name="ins_start_to" value="{{ $insulinFilters['ins_start_to'] }}" class="{{ $insInput }}" title="Insulin start date to">
+                    </div>
+                </div>
+                <div class="col-span-2 lg:col-span-1">
+                    <span class="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">Insulin stop date</span>
+                    <div class="flex items-center gap-1.5">
+                        <input type="date" name="ins_stop_from" value="{{ $insulinFilters['ins_stop_from'] }}" class="{{ $insInput }}" title="Insulin stop date from">
+                        <span class="text-slate-400 text-[10px] font-bold">to</span>
+                        <input type="date" name="ins_stop_to" value="{{ $insulinFilters['ins_stop_to'] }}" class="{{ $insInput }}" title="Insulin stop date to">
+                    </div>
+                </div>
+                <div class="col-span-2 lg:col-span-1 flex items-end gap-2">
+                    <label class="flex-1 block">
+                        <span class="block text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">Status</span>
+                        <select name="ins_status" class="{{ $insInput }}">
+                            <option value="">All</option>
+                            <option value="on" @selected($insulinFilters['ins_status'] === 'on')>On insulin</option>
+                            <option value="stopped" @selected($insulinFilters['ins_status'] === 'stopped')>Stopped</option>
+                        </select>
+                    </label>
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition">
+                        <i class="fas fa-filter text-[11px]"></i> Apply
+                    </button>
+                    @if($insActive)
+                        <a href="{{ route('analytics.disease', array_filter(['start_date' => $startDate, 'end_date' => $endDate])) }}#insulin-section"
+                            class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-600 text-xs font-bold flex items-center gap-1 transition" title="Clear insulin filters">
+                            <i class="fas fa-rotate-left text-[11px]"></i>
+                        </a>
+                    @endif
+                </div>
+            </form>
+
+            <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
+                @foreach ([
+                    ['Patients', $insulinStats['patients'], 'fa-user-injured', 'sky'],
+                    ['Records', $insulinStats['records'], 'fa-file-medical', 'indigo'],
+                    ['On insulin', $insulinStats['on_insulin'], 'fa-syringe', 'emerald'],
+                    ['Stopped', $insulinStats['stopped'], 'fa-circle-stop', 'rose'],
+                    ['Avg days on insulin', $insulinStats['avg_days'] ?? '-', 'fa-calendar-day', 'amber'],
+                ] as [$label, $value, $icon, $color])
+                    <div class="rounded-2xl border border-{{ $color }}-100 bg-{{ $color }}-50 p-3 flex items-center gap-3">
+                        <div class="w-9 h-9 rounded-xl bg-white text-{{ $color }}-600 flex items-center justify-center shadow-sm">
+                            <i class="fas {{ $icon }} text-sm"></i>
+                        </div>
+                        <div>
+                            <div class="text-lg font-black text-slate-800 leading-none">{{ $value }}</div>
+                            <div class="text-[10px] font-bold uppercase tracking-wide text-{{ $color }}-700 mt-1">{{ $label }}</div>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+
+            <div class="overflow-x-auto max-h-[28rem] overflow-y-auto rounded-2xl border border-slate-100">
+                <table class="min-w-full text-xs">
+                    <thead class="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 sticky top-0">
+                        <tr>
+                            <th class="px-3 py-2 text-left font-bold">#</th>
+                            <th class="px-3 py-2 text-left font-bold">Patient</th>
+                            <th class="px-3 py-2 text-left font-bold">Record Date</th>
+                            <th class="px-3 py-2 text-left font-bold">Insulin Start</th>
+                            <th class="px-3 py-2 text-left font-bold">Insulin Stop</th>
+                            <th class="px-3 py-2 text-right font-bold">Days</th>
+                            <th class="px-3 py-2 text-left font-bold">Status</th>
+                            <th class="px-3 py-2 text-left font-bold">Brand / Unit</th>
+                            <th class="px-3 py-2 text-right font-bold">HbA1c</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        @forelse($insulinRows as $i => $row)
+                            <tr class="hover:bg-slate-50">
+                                <td class="px-3 py-2 text-slate-400">{{ $i + 1 }}</td>
+                                <td class="px-3 py-2">
+                                    <a href="{{ route('patient.show', $row['patient_id']) }}" class="font-bold text-slate-800 hover:text-sky-600">{{ $row['name'] }}</a>
+                                    <div class="text-[10px] text-slate-400">{{ $row['registration_no'] }}{{ $row['age'] !== '' ? ' · ' . $row['age'] . ' yrs' : '' }}{{ $row['gender'] ? ' · ' . $row['gender'] : '' }}</div>
+                                </td>
+                                <td class="px-3 py-2 text-slate-600">{{ $row['record_date'] ? \Carbon\Carbon::parse($row['record_date'])->format('d M Y') : '-' }}</td>
+                                <td class="px-3 py-2 text-slate-700 font-semibold">{{ $row['start'] ? \Carbon\Carbon::parse($row['start'])->format('d M Y') : '-' }}</td>
+                                <td class="px-3 py-2 text-slate-700 font-semibold">{{ $row['stop'] ? \Carbon\Carbon::parse($row['stop'])->format('d M Y') : '-' }}</td>
+                                <td class="px-3 py-2 text-right text-slate-700">{{ $row['days'] ?? '-' }}</td>
+                                <td class="px-3 py-2">
+                                    @php($badge = ['On insulin' => 'bg-emerald-100 text-emerald-700', 'Stopped' => 'bg-rose-100 text-rose-700'][$row['status']] ?? 'bg-slate-100 text-slate-600')
+                                    <span class="px-2 py-0.5 rounded-lg text-[10px] font-bold {{ $badge }}">{{ $row['status'] }}</span>
+                                </td>
+                                <td class="px-3 py-2 text-slate-600">{{ trim($row['brand'] . ($row['brand'] && $row['unit'] ? ' / ' : '') . $row['unit']) ?: '-' }}</td>
+                                <td class="px-3 py-2 text-right text-slate-700">{{ $row['hba1c'] ?? '-' }}</td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="9" class="px-3 py-8 text-center text-slate-400">No insulin records match these filters.</td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
         <!-- Patient Cohort Explorer & Research DataTable -->
         <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-6">
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">

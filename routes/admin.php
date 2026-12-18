@@ -86,6 +86,7 @@ Route::prefix('admin')->middleware(['admin_or_staff'])->group(function () {
     Route::controller(PatientController::class)->group(function () {
         Route::middleware('permission:analytics,patients,reports')->group(function () {
             Route::get('/analytics/disease/export', 'exportDiseaseAnalytics')->name('analytics.disease.export');
+            Route::get('/analytics/insulin/export', 'exportInsulinAnalytics')->name('analytics.insulin.export');
         });
         Route::middleware('permission:analytics')->group(function () {
             Route::get('/analytics/disease', 'diseaseAnalytics')->name('analytics.disease');
