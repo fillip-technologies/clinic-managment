@@ -1605,24 +1605,8 @@ class PatientController extends Controller
         $latest = fn (string $field) => $visits->pluck($field)->first(fn ($v) => $v !== null && $v !== '');
         $patient = $visits->first()->patient;
         $lastVisit = $latest('record_date');
-        $start = $latest('start_insulin_date');
-        $stop = $latest('stop_insulin_date');
-        $start = $start ? \Carbon\Carbon::parse($start) : null;
-        $stop = $stop ? \Carbon\Carbon::parse($stop) : null;
+        ['start' => $start, 'stop' => $stop, 'status' => $status] = PatientClinicalRecord::insulinCourse($visits);
         $today = now()->startOfDay();
-
-        // A stop date before the current start belongs to an earlier course: insulin was restarted
-        if ($start && $stop && $stop->lt($start)) {
-            $stop = null;
-        }
-
-        if ($start && (!$stop || $stop->gt($today))) {
-            $status = 'On insulin';
-        } elseif ($stop) {
-            $status = 'Stopped';
-        } else {
-            $status = 'No start date';
-        }
         $days = $start ? (int) $start->diffInDays($stop && $stop->lte($today) ? $stop : $today) : null;
 
         // Brand and unit come from the same visit, so a dose is never paired with another brand
