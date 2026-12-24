@@ -1472,7 +1472,26 @@ class PatientController extends Controller
             }
         }
 
+        // Insulin therapy section: its own filters, independent of the page-wide record date filter
+        $insulinFilters = $this->insulinFilterValues($request);
+        $insulinRecords = $this->insulinQuery($insulinFilters)->get();
+        $insulinRows = $insulinRecords->map(fn ($r) => $this->insulinRow($r));
+        $insulinStats = [
+            'patients' => $insulinRecords->pluck('patient_id')->unique()->count(),
+            'records' => $insulinRecords->count(),
+            'on_insulin' => $insulinRows->where('status', 'On insulin')->count(),
+            'stopped' => $insulinRows->where('status', 'Stopped')->count(),
+            'avg_days' => $insulinRows->whereNotNull('days')->count()
+                ? (int) round($insulinRows->whereNotNull('days')->avg('days'))
+                : null,
+        ];
+        $insulinFilterQuery = array_filter($insulinFilters);
+
         return view('admin.analytics.analytics', compact(
+            'insulinFilters',
+            'insulinRows',
+            'insulinStats',
+            'insulinFilterQuery',
             'durationPatients',
             'startDate',
             'endDate',
@@ -1508,6 +1527,170 @@ class PatientController extends Controller
             'dailyTrend',
             'yearlyTrend'
         ));
+    }
+
+    /**
+     * Filters for the insulin therapy section. Each pair is an optional Y-m-d range;
+     * anything that is not a valid date is ignored.
+     */
+    private function insulinFilterValues(Request $request): array
+    {
+        $keys = ['ins_date_from', 'ins_date_to', 'ins_start_from', 'ins_start_to', 'ins_stop_from', 'ins_stop_to'];
+        $values = [];
+        foreach ($keys as $key) {
+            $v = trim((string) $request->get($key, ''));
+            $values[$key] = preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : null;
+        }
+        $status = $request->get('ins_status');
+        $values['ins_status'] = in_array($status, ['on', 'stopped'], true) ? $status : null;
+
+        return $values;
+    }
+
+    /** Clinical records that carry any insulin information, narrowed by the section's filters. */
+    private function insulinQuery(array $f)
+    {
+        $query = PatientClinicalRecord::with('patient')
+            ->where(function ($q) {
+                $q->whereNotNull('start_insulin_date')
+                  ->orWhereNotNull('stop_insulin_date')
+                  ->orWhere(fn ($q2) => $q2->whereNotNull('insuline_brand')->where('insuline_brand', '!=', ''))
+                  ->orWhere(fn ($q2) => $q2->whereNotNull('insuline_unit')->where('insuline_unit', '!=', ''));
+            })
+            ->orderByDesc('start_insulin_date')
+            ->orderByDesc('record_date')
+            ->orderByDesc('id');
+
+        $ranges = [
+            'record_date' => ['ins_date_from', 'ins_date_to'],
+            'start_insulin_date' => ['ins_start_from', 'ins_start_to'],
+            'stop_insulin_date' => ['ins_stop_from', 'ins_stop_to'],
+        ];
+        foreach ($ranges as $column => [$from, $to]) {
+            if ($f[$from]) {
+                $query->whereDate($column, '>=', $f[$from]);
+            }
+            if ($f[$to]) {
+                $query->whereDate($column, '<=', $f[$to]);
+            }
+        }
+
+        $today = now()->toDateString();
+        if ($f['ins_status'] === 'on') {
+            $query->whereNotNull('start_insulin_date')
+                ->where(fn ($q) => $q->whereNull('stop_insulin_date')->orWhereDate('stop_insulin_date', '>', $today));
+        } elseif ($f['ins_status'] === 'stopped') {
+            $query->whereNotNull('stop_insulin_date')->whereDate('stop_insulin_date', '<=', $today);
+        }
+
+        return $query;
+    }
+
+    /** One display/export row for the insulin section. */
+    private function insulinRow(PatientClinicalRecord $r): array
+    {
+        $start = $r->start_insulin_date ? \Carbon\Carbon::parse($r->start_insulin_date) : null;
+        $stop = $r->stop_insulin_date ? \Carbon\Carbon::parse($r->stop_insulin_date) : null;
+        $today = now()->startOfDay();
+
+        if ($start && (!$stop || $stop->gt($today))) {
+            $status = 'On insulin';
+        } elseif ($stop) {
+            $status = 'Stopped';
+        } else {
+            $status = 'No start date';
+        }
+        $days = $start ? (int) $start->diffInDays($stop && $stop->lte($today) ? $stop : $today) : null;
+
+        return [
+            'record_id' => $r->id,
+            'patient_id' => $r->patient_id,
+            'name' => $r->patient->patient_name ?? ('Patient #' . $r->patient_id),
+            'registration_no' => $r->patient->registration_no ?? '',
+            'age' => $r->patient->age ?? '',
+            'gender' => $r->patient->gender ?? '',
+            'mobile' => $r->patient->mobile_no ?? '',
+            'record_date' => $r->record_date ? \Carbon\Carbon::parse($r->record_date)->format('Y-m-d') : '',
+            'start' => $start?->format('Y-m-d'),
+            'stop' => $stop?->format('Y-m-d'),
+            'days' => $days,
+            'status' => $status,
+            'brand' => $r->insuline_brand ?: '',
+            'unit' => $r->insuline_unit ?: '',
+            'duration_of_diabetes' => $r->duration_of_diabetes ?: '',
+            'hba1c' => $r->hba1c,
+            'bsf' => $r->bsf,
+            'bspp' => $r->bspp,
+            'c_peptide' => $r->c_peptide ?: '',
+        ];
+    }
+
+    /** Excel export of the insulin therapy section, with the same filters as on screen. */
+    public function exportInsulinAnalytics(Request $request)
+    {
+        $filters = $this->insulinFilterValues($request);
+        $rows = $this->insulinQuery($filters)->get()->map(fn ($r) => $this->insulinRow($r));
+
+        $bold = ['font' => ['bold' => true]];
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Insulin Therapy');
+
+        $sheet->setCellValue('A1', 'Insulin Therapy Report');
+        $sheet->getStyle('A1')->applyFromArray($bold);
+        $range = fn ($from, $to) => ($filters[$from] || $filters[$to])
+            ? ($filters[$from] ?: 'any') . ' to ' . ($filters[$to] ?: 'any')
+            : 'All dates';
+        $settings = [
+            'Record date' => $range('ins_date_from', 'ins_date_to'),
+            'Insulin start date' => $range('ins_start_from', 'ins_start_to'),
+            'Insulin stop date' => $range('ins_stop_from', 'ins_stop_to'),
+            'Status' => ['on' => 'On insulin', 'stopped' => 'Stopped'][$filters['ins_status']] ?? 'All',
+            'Records' => $rows->count(),
+            'Patients' => $rows->pluck('patient_id')->unique()->count(),
+            'Generated' => now()->format('Y-m-d H:i'),
+        ];
+        $r = 2;
+        foreach ($settings as $k => $v) {
+            $sheet->setCellValue([1, $r], $k);
+            $sheet->setCellValue([2, $r], $v);
+            $sheet->getStyle([1, $r])->applyFromArray($bold);
+            $r++;
+        }
+
+        $columns = [
+            'Sr No' => null, 'Patient Name' => 'name', 'Registration No' => 'registration_no', 'Age' => 'age',
+            'Gender' => 'gender', 'Mobile' => 'mobile', 'Record Date' => 'record_date',
+            'Insulin Start Date' => 'start', 'Insulin Stop Date' => 'stop', 'Days on Insulin' => 'days',
+            'Status' => 'status', 'Insulin Brand' => 'brand', 'Insulin Unit' => 'unit',
+            'Duration of Diabetes' => 'duration_of_diabetes', 'HbA1c (%)' => 'hba1c',
+            'BSF (mg/dL)' => 'bsf', 'BSPP (mg/dL)' => 'bspp', 'C-Peptide' => 'c_peptide',
+        ];
+        $headerRow = $r + 1;
+        $c = 1;
+        foreach (array_keys($columns) as $h) {
+            $sheet->setCellValue([$c++, $headerRow], $h);
+        }
+        $sheet->getStyle([1, $headerRow, count($columns), $headerRow])->applyFromArray($bold);
+
+        $row = $headerRow;
+        foreach ($rows->values() as $i => $data) {
+            $row++;
+            $c = 1;
+            foreach ($columns as $key) {
+                $sheet->setCellValue([$c++, $row], $key === null ? $i + 1 : ($data[$key] ?? ''));
+            }
+        }
+        $sheet->freezePane([1, $headerRow + 1]);
+        foreach (range(1, count($columns)) as $col) {
+            $sheet->getColumnDimensionByColumn($col)->setAutoSize(true);
+        }
+
+        $filename = 'insulin_therapy_' . date('Y-m-d_His') . '.xlsx';
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save('php://output');
+        }, $filename, ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
     }
 
     /**
@@ -1633,6 +1816,7 @@ class PatientController extends Controller
     public function exportDiseaseAnalytics(Request $request)
     {
         $type = strtolower($request->get('type', 'all'));
+        $scope = strtolower($request->get('scope', $request->get('visit_scope', 'all')));
         $startDate = $request->get('start_date');
         $endDate = $request->get('end_date');
 
@@ -1645,12 +1829,29 @@ class PatientController extends Controller
             $dateSuffix = '_until_' . $endDate;
         }
 
-        $filename = 'disease_analytics_' . $type . $dateSuffix . '_' . date('Y-m-d_His') . '.csv';
+        $scopeSuffix = ($scope === 'first_visit') ? '_first_visit' : '';
+        $filename = 'disease_analytics_' . $type . $scopeSuffix . $dateSuffix . '_' . date('Y-m-d_His') . '.csv';
 
         $query = PatientClinicalRecord::with(['patient.latestRecord', 'patient.firstRecord', 'patient.clinicalRecords'])
             ->whereNotNull('record_date')
             ->orderBy('record_date', 'desc')
             ->latest('id');
+
+        if ($scope === 'first_visit') {
+            $query->whereIn('id', function ($sub) {
+                $sub->select('id')
+                    ->from('patient_clinical_records as pcr1')
+                    ->whereRaw('pcr1.id = (
+                        SELECT pcr2.id 
+                        FROM patient_clinical_records as pcr2 
+                        WHERE pcr2.patient_id = pcr1.patient_id 
+                          AND pcr2.deleted_at IS NULL 
+                          AND pcr2.record_date IS NOT NULL 
+                        ORDER BY pcr2.record_date ASC, pcr2.id ASC 
+                        LIMIT 1
+                    )');
+            });
+        }
 
         if (!empty($startDate) && !empty($endDate)) {
             $query->whereBetween('record_date', [$startDate, $endDate]);
