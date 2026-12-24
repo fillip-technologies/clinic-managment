@@ -875,7 +875,7 @@
                     <h4 class="text-sm font-bold text-slate-800 flex items-center gap-2">
                         <i class="fas fa-syringe text-sky-500"></i> Insulin Therapy
                     </h4>
-                    <span class="text-xs text-slate-500">Records with insulin details, filtered by record date, insulin start date and insulin stop date</span>
+                    <span class="text-xs text-slate-500">One row per patient, combining all their visits; each value is the most recent one recorded</span>
                 </div>
                 <a href="{{ route('analytics.insulin.export', $insulinFilterQuery) }}"
                     class="self-start px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2 shadow-sm transition whitespace-nowrap">
@@ -937,9 +937,9 @@
             <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
                 @foreach ([
                     ['Patients', $insulinStats['patients'], 'fa-user-injured', 'sky'],
-                    ['Records', $insulinStats['records'], 'fa-file-medical', 'indigo'],
                     ['On insulin', $insulinStats['on_insulin'], 'fa-syringe', 'emerald'],
                     ['Stopped', $insulinStats['stopped'], 'fa-circle-stop', 'rose'],
+                    ['No start date', $insulinStats['no_start'], 'fa-circle-question', 'indigo'],
                     ['Avg days on insulin', $insulinStats['avg_days'] ?? '-', 'fa-calendar-day', 'amber'],
                 ] as [$label, $value, $icon, $color])
                     <div class="rounded-2xl border border-{{ $color }}-100 bg-{{ $color }}-50 p-3 flex items-center gap-3">
@@ -960,7 +960,8 @@
                         <tr>
                             <th class="px-3 py-2 text-left font-bold">#</th>
                             <th class="px-3 py-2 text-left font-bold">Patient</th>
-                            <th class="px-3 py-2 text-left font-bold">Record Date</th>
+                            <th class="px-3 py-2 text-right font-bold">Visits</th>
+                            <th class="px-3 py-2 text-left font-bold">Last Visit</th>
                             <th class="px-3 py-2 text-left font-bold">Insulin Start</th>
                             <th class="px-3 py-2 text-left font-bold">Insulin Stop</th>
                             <th class="px-3 py-2 text-right font-bold">Days</th>
@@ -977,6 +978,7 @@
                                     <a href="{{ route('patient.show', $row['patient_id']) }}" class="font-bold text-slate-800 hover:text-sky-600">{{ $row['name'] }}</a>
                                     <div class="text-[10px] text-slate-400">{{ $row['registration_no'] }}{{ $row['age'] !== '' ? ' · ' . $row['age'] . ' yrs' : '' }}{{ $row['gender'] ? ' · ' . $row['gender'] : '' }}</div>
                                 </td>
+                                <td class="px-3 py-2 text-right text-slate-700">{{ $row['visits'] }}</td>
                                 <td class="px-3 py-2 text-slate-600">{{ $row['record_date'] ? \Carbon\Carbon::parse($row['record_date'])->format('d M Y') : '-' }}</td>
                                 <td class="px-3 py-2 text-slate-700 font-semibold">{{ $row['start'] ? \Carbon\Carbon::parse($row['start'])->format('d M Y') : '-' }}</td>
                                 <td class="px-3 py-2 text-slate-700 font-semibold">{{ $row['stop'] ? \Carbon\Carbon::parse($row['stop'])->format('d M Y') : '-' }}</td>
@@ -990,7 +992,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="9" class="px-3 py-8 text-center text-slate-400">No insulin records match these filters.</td>
+                                <td colspan="10" class="px-3 py-8 text-center text-slate-400">No patients match these filters.</td>
                             </tr>
                         @endforelse
                     </tbody>

@@ -363,7 +363,7 @@
     <!-- Table Container -->
     <div class="table-container">
         <!-- Stats Row (Clickable Cohort Filters) -->
-        <div class="grid grid-cols-2 {{ $showAtRisk ? 'sm:grid-cols-5' : 'sm:grid-cols-4' }} gap-3 mb-4 pb-4 border-b border-[#e9eff5]">
+        <div class="grid grid-cols-2 {{ $showAtRisk ? 'sm:grid-cols-3 lg:grid-cols-6' : 'sm:grid-cols-5' }} gap-3 mb-4 pb-4 border-b border-[#e9eff5]">
             <!-- Total Patients -->
             <div data-stat-card="all" onclick="filterByStat('all')"
                 class="stat-card select-none rounded-xl p-3 text-center border transition-all duration-200 bg-[#f8fcff] border-slate-200 hover:border-slate-300 hover:shadow-sm"
@@ -395,6 +395,19 @@
                 <span class="text-xs text-[#5a7e9a] uppercase font-semibold">On Insulin</span>
                 <p class="text-xl font-bold text-[#8b5cf6]" id="onInsulin">
                     {{ $records->filter(fn($p) => ($p->latestRecord?->start_insulin_date ?? $p->start_insulin_date) && !($p->latestRecord?->stop_insulin_date ?? $p->stop_insulin_date))->count() }}
+                </p>
+                <div class="stat-card-indicator mt-1">
+                    <span class="text-[10px] text-slate-400 font-medium">Click to filter</span>
+                </div>
+            </div>
+
+            <!-- Insulin Stopped -->
+            <div data-stat-card="insulin_stopped" onclick="filterByStat('insulin_stopped')"
+                class="stat-card select-none rounded-xl p-3 text-center border transition-all duration-200 bg-[#f8fcff] border-slate-200 hover:border-teal-300 hover:shadow-sm"
+                title="Click to filter by patients whose insulin was stopped">
+                <span class="text-xs text-[#5a7e9a] uppercase font-semibold">Insulin Stopped</span>
+                <p class="text-xl font-bold text-[#0d9488]" id="insulinStopped">
+                    {{ $records->filter(fn($p) => !empty($p->latestRecord?->stop_insulin_date ?? $p->stop_insulin_date))->count() }}
                 </p>
                 <div class="stat-card-indicator mt-1">
                     <span class="text-[10px] text-slate-400 font-medium">Click to filter</span>
@@ -593,6 +606,7 @@
                         $startInsulin = $clinical?->start_insulin_date ?? $patient->start_insulin_date;
                         $stopInsulin = $clinical?->stop_insulin_date ?? $patient->stop_insulin_date;
                         $isOnInsulin = (!empty($startInsulin) && empty($stopInsulin));
+                        $isInsulinStopped = !empty($stopInsulin);
 
                         $htnVal = $clinical?->htn ?? $patient->htn;
                         $hypertensionVal = $clinical?->hypertension ?? $patient->hypertension;
@@ -614,7 +628,7 @@
                             $dbpVal > 90
                         );
                     @endphp
-                    <tr class="patient-row {{ $isNewlyDetected ? 'is-newly-detected' : '' }} {{ $isOnInsulin ? 'is-on-insulin' : '' }} {{ $isHypertension ? 'is-hypertension' : '' }} {{ $isAtRisk ? 'is-at-risk' : '' }}"
+                    <tr class="patient-row {{ $isNewlyDetected ? 'is-newly-detected' : '' }} {{ $isOnInsulin ? 'is-on-insulin' : '' }} {{ $isInsulinStopped ? 'is-insulin-stopped' : '' }} {{ $isHypertension ? 'is-hypertension' : '' }} {{ $isAtRisk ? 'is-at-risk' : '' }}"
                         data-is-newly-detected="{{ $isNewlyDetected ? '1' : '0' }}"
                         data-is-on-insulin="{{ $isOnInsulin ? '1' : '0' }}"
                         data-is-hypertension="{{ $isHypertension ? '1' : '0' }}"
@@ -743,7 +757,7 @@
                         <td>
                             @if ($clinical?->start_insulin_date && !$clinical?->stop_insulin_date)
                                 <span class="badge-status bg-purple-100 text-purple-700"><i class="fas fa-syringe mr-1"></i>Active</span>
-                            @elseif($clinical?->start_insulin_date && $clinical?->stop_insulin_date)
+                            @elseif($isInsulinStopped)
                                 <span class="badge-status bg-gray-100 text-gray-600">Stopped</span>
                             @else
                                 <span class="badge-status bg-gray-50 text-gray-400">Not on</span>
@@ -826,6 +840,9 @@
         if (currentStatFilter === 'on_insulin') {
             return $tr.hasClass('is-on-insulin');
         }
+        if (currentStatFilter === 'insulin_stopped') {
+            return $tr.hasClass('is-insulin-stopped');
+        }
         if (currentStatFilter === 'hypertension') {
             return $tr.hasClass('is-hypertension');
         }
@@ -853,9 +870,9 @@
         // Reset all cards to neutral state
         $('.stat-card').each(function() {
             $(this).removeClass(
-                'ring-2 ring-offset-1 ring-[#0b2a3f] ring-[#1f6e96] ring-[#8b5cf6] ring-[#ef4444] ring-[#f59e0b] ' +
-                'bg-slate-100 bg-blue-50/80 bg-purple-50/80 bg-red-50/80 bg-amber-50/80 ' +
-                'border-blue-300 border-purple-300 border-red-300 border-amber-300 border-slate-300 shadow-sm'
+                'ring-2 ring-offset-1 ring-[#0b2a3f] ring-[#1f6e96] ring-[#8b5cf6] ring-[#0d9488] ring-[#ef4444] ring-[#f59e0b] ' +
+                'bg-slate-100 bg-blue-50/80 bg-purple-50/80 bg-teal-50/80 bg-red-50/80 bg-amber-50/80 ' +
+                'border-blue-300 border-purple-300 border-teal-300 border-red-300 border-amber-300 border-slate-300 shadow-sm'
             ).addClass('bg-[#f8fcff] border-slate-200');
 
             const key = $(this).attr('data-stat-card');
@@ -894,6 +911,12 @@
             borderClass = 'border-purple-300';
             badgeColor = 'bg-purple-100 text-purple-700';
             labelText = 'On Insulin';
+        } else if (statKey === 'insulin_stopped') {
+            ringClass = 'ring-[#0d9488]';
+            bgClass = 'bg-teal-50/80';
+            borderClass = 'border-teal-300';
+            badgeColor = 'bg-teal-100 text-teal-700';
+            labelText = 'Insulin Stopped';
         } else if (statKey === 'hypertension') {
             ringClass = 'ring-[#ef4444]';
             bgClass = 'bg-red-50/80';
