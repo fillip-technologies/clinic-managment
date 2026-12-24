@@ -94,5 +94,37 @@ class PatientClinicalRecord extends Model
         return $this->belongsTo(Patient::class);
     }
 
+    /**
+     * A patient's current insulin dates and status, worked out from all of their visits.
+     * Each date is the most recent one filled in, since follow-up visits often leave them blank.
+     *
+     * @return array{start: ?\Carbon\Carbon, stop: ?\Carbon\Carbon, status: string}
+     */
+    public static function insulinCourse(\Illuminate\Support\Collection $visits): array
+    {
+        $visits = $visits->sortBy([['record_date', 'desc'], ['id', 'desc']]);
+        $latest = function (string $field) use ($visits) {
+            $value = $visits->pluck($field)->first(fn ($v) => !empty($v));
+
+            return $value ? \Carbon\Carbon::parse($value) : null;
+        };
+        $start = $latest('start_insulin_date');
+        $stop = $latest('stop_insulin_date');
+
+        // A stop date before the current start belongs to an earlier course: insulin was restarted
+        if ($start && $stop && $stop->lt($start)) {
+            $stop = null;
+        }
+
+        if ($start && (!$stop || $stop->gt(now()->startOfDay()))) {
+            $status = 'On insulin';
+        } elseif ($stop) {
+            $status = 'Stopped';
+        } else {
+            $status = 'No start date';
+        }
+
+        return compact('start', 'stop', 'status');
+    }
 
 }

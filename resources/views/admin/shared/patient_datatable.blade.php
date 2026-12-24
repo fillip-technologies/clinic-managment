@@ -14,6 +14,13 @@
     $pageSubtitle = $subtitle ?? 'Live clinical tracking & patient management';
     $exportTypeKey = $exportType ?? 'all';
     $showAtRisk = isset($showAtRisk) ? (bool)$showAtRisk : ($exportTypeKey === 'all');
+
+    // Insulin status per patient from all of their visits, the same rule as the analytics page
+    $insulinStatuses = $records
+        ->map(fn($item) => $item instanceof \App\Models\Patient ? $item : $item->patient)
+        ->filter()
+        ->unique('id')
+        ->mapWithKeys(fn($p) => [$p->id => \App\Models\PatientClinicalRecord::insulinCourse($p->clinicalRecords)['status']]);
 @endphp
 
 <!-- DataTables CSS & JS Assets -->
@@ -394,7 +401,7 @@
                 title="Click to filter by patients On Insulin">
                 <span class="text-xs text-[#5a7e9a] uppercase font-semibold">On Insulin</span>
                 <p class="text-xl font-bold text-[#8b5cf6]" id="onInsulin">
-                    {{ $records->filter(fn($p) => ($p->latestRecord?->start_insulin_date ?? $p->start_insulin_date) && !($p->latestRecord?->stop_insulin_date ?? $p->stop_insulin_date))->count() }}
+                    {{ $insulinStatuses->filter(fn($status) => $status === 'On insulin')->count() }}
                 </p>
                 <div class="stat-card-indicator mt-1">
                     <span class="text-[10px] text-slate-400 font-medium">Click to filter</span>
@@ -407,7 +414,7 @@
                 title="Click to filter by patients whose insulin was stopped">
                 <span class="text-xs text-[#5a7e9a] uppercase font-semibold">Insulin Stopped</span>
                 <p class="text-xl font-bold text-[#0d9488]" id="insulinStopped">
-                    {{ $records->filter(fn($p) => !empty($p->latestRecord?->stop_insulin_date ?? $p->stop_insulin_date))->count() }}
+                    {{ $insulinStatuses->filter(fn($status) => $status === 'Stopped')->count() }}
                 </p>
                 <div class="stat-card-indicator mt-1">
                     <span class="text-[10px] text-slate-400 font-medium">Click to filter</span>
@@ -603,10 +610,9 @@
                             ($clinical?->newly_detected ?? $patient->newly_detected) == 1
                         );
 
-                        $startInsulin = $clinical?->start_insulin_date ?? $patient->start_insulin_date;
-                        $stopInsulin = $clinical?->stop_insulin_date ?? $patient->stop_insulin_date;
-                        $isOnInsulin = (!empty($startInsulin) && empty($stopInsulin));
-                        $isInsulinStopped = !empty($stopInsulin);
+                        $insulinStatus = $insulinStatuses[$patient->id] ?? null;
+                        $isOnInsulin = $insulinStatus === 'On insulin';
+                        $isInsulinStopped = $insulinStatus === 'Stopped';
 
                         $htnVal = $clinical?->htn ?? $patient->htn;
                         $hypertensionVal = $clinical?->hypertension ?? $patient->hypertension;
@@ -755,7 +761,7 @@
                             @endif
                         </td>
                         <td>
-                            @if ($clinical?->start_insulin_date && !$clinical?->stop_insulin_date)
+                            @if ($isOnInsulin)
                                 <span class="badge-status bg-purple-100 text-purple-700"><i class="fas fa-syringe mr-1"></i>Active</span>
                             @elseif($isInsulinStopped)
                                 <span class="badge-status bg-gray-100 text-gray-600">Stopped</span>
