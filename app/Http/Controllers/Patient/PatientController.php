@@ -1474,13 +1474,12 @@ class PatientController extends Controller
 
         // Insulin therapy section: its own filters, independent of the page-wide record date filter
         $insulinFilters = $this->insulinFilterValues($request);
-        $insulinRecords = $this->insulinQuery($insulinFilters)->get();
-        $insulinRows = $insulinRecords->map(fn ($r) => $this->insulinRow($r));
+        $insulinRows = $this->insulinPatientRows($insulinFilters);
         $insulinStats = [
-            'patients' => $insulinRecords->pluck('patient_id')->unique()->count(),
-            'records' => $insulinRecords->count(),
+            'patients' => $insulinRows->count(),
             'on_insulin' => $insulinRows->where('status', 'On insulin')->count(),
             'stopped' => $insulinRows->where('status', 'Stopped')->count(),
+            'no_start' => $insulinRows->where('status', 'No start date')->count(),
             'avg_days' => $insulinRows->whereNotNull('days')->count()
                 ? (int) round($insulinRows->whereNotNull('days')->avg('days'))
                 : null,
@@ -1547,51 +1546,75 @@ class PatientController extends Controller
         return $values;
     }
 
-    /** Clinical records that carry any insulin information, narrowed by the section's filters. */
-    private function insulinQuery(array $f)
+    /**
+     * One row per patient with any insulin information, built from all of that patient's visits.
+     * The record date filter keeps patients with a visit in the range; the start, stop and status
+     * filters apply to the aggregated values, so they always agree with what the row shows.
+     */
+    private function insulinPatientRows(array $f): \Illuminate\Support\Collection
     {
-        $query = PatientClinicalRecord::with('patient')
+        $insulinPatientIds = PatientClinicalRecord::query()
+            ->select('patient_id')
             ->where(function ($q) {
                 $q->whereNotNull('start_insulin_date')
                   ->orWhereNotNull('stop_insulin_date')
                   ->orWhere(fn ($q2) => $q2->whereNotNull('insuline_brand')->where('insuline_brand', '!=', ''))
                   ->orWhere(fn ($q2) => $q2->whereNotNull('insuline_unit')->where('insuline_unit', '!=', ''));
-            })
-            ->orderByDesc('start_insulin_date')
+            });
+
+        $query = PatientClinicalRecord::with('patient')
+            ->select([
+                'id', 'patient_id', 'record_date', 'start_insulin_date', 'stop_insulin_date',
+                'insuline_brand', 'insuline_unit', 'duration_of_diabetes', 'hba1c', 'bsf', 'bspp', 'c_peptide',
+            ])
+            ->whereIn('patient_id', $insulinPatientIds)
             ->orderByDesc('record_date')
             ->orderByDesc('id');
 
-        $ranges = [
-            'record_date' => ['ins_date_from', 'ins_date_to'],
-            'start_insulin_date' => ['ins_start_from', 'ins_start_to'],
-            'stop_insulin_date' => ['ins_stop_from', 'ins_stop_to'],
-        ];
-        foreach ($ranges as $column => [$from, $to]) {
-            if ($f[$from]) {
-                $query->whereDate($column, '>=', $f[$from]);
+        if ($f['ins_date_from'] || $f['ins_date_to']) {
+            $visitedInRange = PatientClinicalRecord::query()->select('patient_id');
+            if ($f['ins_date_from']) {
+                $visitedInRange->whereDate('record_date', '>=', $f['ins_date_from']);
             }
-            if ($f[$to]) {
-                $query->whereDate($column, '<=', $f[$to]);
+            if ($f['ins_date_to']) {
+                $visitedInRange->whereDate('record_date', '<=', $f['ins_date_to']);
             }
+            $query->whereIn('patient_id', $visitedInRange);
         }
 
-        $today = now()->toDateString();
-        if ($f['ins_status'] === 'on') {
-            $query->whereNotNull('start_insulin_date')
-                ->where(fn ($q) => $q->whereNull('stop_insulin_date')->orWhereDate('stop_insulin_date', '>', $today));
-        } elseif ($f['ins_status'] === 'stopped') {
-            $query->whereNotNull('stop_insulin_date')->whereDate('stop_insulin_date', '<=', $today);
-        }
+        $inRange = fn (?string $date, ?string $from, ?string $to) => (!$from && !$to)
+            || ($date && (!$from || $date >= $from) && (!$to || $date <= $to));
+        $status = ['on' => 'On insulin', 'stopped' => 'Stopped'][$f['ins_status']] ?? null;
 
-        return $query;
+        return $query->get()
+            ->groupBy('patient_id')
+            ->map(fn ($visits) => $this->insulinRow($visits))
+            ->filter(fn ($row) => $inRange($row['start'], $f['ins_start_from'], $f['ins_start_to'])
+                && $inRange($row['stop'], $f['ins_stop_from'], $f['ins_stop_to'])
+                && (!$status || $row['status'] === $status))
+            ->sortBy([['start', 'desc'], ['record_date', 'desc'], ['patient_id', 'desc']])
+            ->values();
     }
 
-    /** One display/export row for the insulin section. */
-    private function insulinRow(PatientClinicalRecord $r): array
+    /**
+     * One display/export row for a patient. $visits is all of the patient's clinical records,
+     * newest first; each field takes the most recent visit where it was filled in.
+     */
+    private function insulinRow(\Illuminate\Support\Collection $visits): array
     {
-        $start = $r->start_insulin_date ? \Carbon\Carbon::parse($r->start_insulin_date) : null;
-        $stop = $r->stop_insulin_date ? \Carbon\Carbon::parse($r->stop_insulin_date) : null;
+        $latest = fn (string $field) => $visits->pluck($field)->first(fn ($v) => $v !== null && $v !== '');
+        $patient = $visits->first()->patient;
+        $lastVisit = $latest('record_date');
+        $start = $latest('start_insulin_date');
+        $stop = $latest('stop_insulin_date');
+        $start = $start ? \Carbon\Carbon::parse($start) : null;
+        $stop = $stop ? \Carbon\Carbon::parse($stop) : null;
         $today = now()->startOfDay();
+
+        // A stop date before the current start belongs to an earlier course: insulin was restarted
+        if ($start && $stop && $stop->lt($start)) {
+            $stop = null;
+        }
 
         if ($start && (!$stop || $stop->gt($today))) {
             $status = 'On insulin';
@@ -1602,26 +1625,29 @@ class PatientController extends Controller
         }
         $days = $start ? (int) $start->diffInDays($stop && $stop->lte($today) ? $stop : $today) : null;
 
+        // Brand and unit come from the same visit, so a dose is never paired with another brand
+        $dose = $visits->first(fn ($v) => $v->insuline_brand || $v->insuline_unit);
+
         return [
-            'record_id' => $r->id,
-            'patient_id' => $r->patient_id,
-            'name' => $r->patient->patient_name ?? ('Patient #' . $r->patient_id),
-            'registration_no' => $r->patient->registration_no ?? '',
-            'age' => $r->patient->age ?? '',
-            'gender' => $r->patient->gender ?? '',
-            'mobile' => $r->patient->mobile_no ?? '',
-            'record_date' => $r->record_date ? \Carbon\Carbon::parse($r->record_date)->format('Y-m-d') : '',
+            'patient_id' => $visits->first()->patient_id,
+            'name' => $patient->patient_name ?? ('Patient #' . $visits->first()->patient_id),
+            'registration_no' => $patient->registration_no ?? '',
+            'age' => $patient->age ?? '',
+            'gender' => $patient->gender ?? '',
+            'mobile' => $patient->mobile_no ?? '',
+            'visits' => $visits->count(),
+            'record_date' => $lastVisit ? \Carbon\Carbon::parse($lastVisit)->format('Y-m-d') : '',
             'start' => $start?->format('Y-m-d'),
             'stop' => $stop?->format('Y-m-d'),
             'days' => $days,
             'status' => $status,
-            'brand' => $r->insuline_brand ?: '',
-            'unit' => $r->insuline_unit ?: '',
-            'duration_of_diabetes' => $r->duration_of_diabetes ?: '',
-            'hba1c' => $r->hba1c,
-            'bsf' => $r->bsf,
-            'bspp' => $r->bspp,
-            'c_peptide' => $r->c_peptide ?: '',
+            'brand' => $dose->insuline_brand ?? '',
+            'unit' => $dose->insuline_unit ?? '',
+            'duration_of_diabetes' => $latest('duration_of_diabetes') ?? '',
+            'hba1c' => $latest('hba1c'),
+            'bsf' => $latest('bsf'),
+            'bspp' => $latest('bspp'),
+            'c_peptide' => $latest('c_peptide') ?? '',
         ];
     }
 
@@ -1629,7 +1655,7 @@ class PatientController extends Controller
     public function exportInsulinAnalytics(Request $request)
     {
         $filters = $this->insulinFilterValues($request);
-        $rows = $this->insulinQuery($filters)->get()->map(fn ($r) => $this->insulinRow($r));
+        $rows = $this->insulinPatientRows($filters);
 
         $bold = ['font' => ['bold' => true]];
         $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
@@ -1646,8 +1672,7 @@ class PatientController extends Controller
             'Insulin start date' => $range('ins_start_from', 'ins_start_to'),
             'Insulin stop date' => $range('ins_stop_from', 'ins_stop_to'),
             'Status' => ['on' => 'On insulin', 'stopped' => 'Stopped'][$filters['ins_status']] ?? 'All',
-            'Records' => $rows->count(),
-            'Patients' => $rows->pluck('patient_id')->unique()->count(),
+            'Patients' => $rows->count(),
             'Generated' => now()->format('Y-m-d H:i'),
         ];
         $r = 2;
@@ -1660,7 +1685,7 @@ class PatientController extends Controller
 
         $columns = [
             'Sr No' => null, 'Patient Name' => 'name', 'Registration No' => 'registration_no', 'Age' => 'age',
-            'Gender' => 'gender', 'Mobile' => 'mobile', 'Record Date' => 'record_date',
+            'Gender' => 'gender', 'Mobile' => 'mobile', 'Visits' => 'visits', 'Last Visit' => 'record_date',
             'Insulin Start Date' => 'start', 'Insulin Stop Date' => 'stop', 'Days on Insulin' => 'days',
             'Status' => 'status', 'Insulin Brand' => 'brand', 'Insulin Unit' => 'unit',
             'Duration of Diabetes' => 'duration_of_diabetes', 'HbA1c (%)' => 'hba1c',
